@@ -4,10 +4,12 @@ import { makeAutoObservable } from "mobx";
 export class Song {
   _id = null; // unique id
   beatSaverSongObject = undefined; // data object retrieve from beat-saver server
+  _bplistData = undefined; // preserved json properties from imported .bplist song entry
 
-  constructor(id, songData = null) {
+  constructor(id, songData = null, bplistData = undefined) {
     makeAutoObservable(this);
     this._id = id;
+    this._bplistData = bplistData;
     if (songData === null) {
       beatSaverSongCache.getSongDataById(this.id).then((songData) => {
         this.beatSaverSongObject = songData;
@@ -92,20 +94,36 @@ export class Song {
   get uploadDate() {
     return new Date(this.beatSaverSongObject?.uploaded).toLocaleDateString();
   }
+  get bplistData() {
+    return this._bplistData;
+  }
+  set bplistData(bplistData) {
+    this._bplistData = bplistData;
+  }
+
   asJson() {
     // only need id/key, as the rest of the data can be retrieved from cache
-    return {
+    const json = {
       id: this.id,
     };
+    if (this._bplistData !== undefined) {
+      json.bplistData = this._bplistData;
+    }
+    return json;
   }
 
   asBplistJson() {
+    const bplistData = this._bplistData ?? {};
     return {
-      key: this.id,
-      hash: this.hash,
-      name: this.beatSaverSongObject?.name,
-      uploader: this.beatSaverSongObject?.uploader.name,
-      customData: this.beatSaverSongObject?.customData,
+      ...bplistData,
+      key: bplistData.key || this.id,
+      hash: bplistData.hash || this.hash,
+      name: bplistData.name ?? this.beatSaverSongObject?.name,
+      uploader: bplistData.uploader ?? this.beatSaverSongObject?.uploader?.name,
+      customData:
+        "customData" in bplistData
+          ? bplistData.customData
+          : this.beatSaverSongObject?.customData,
     };
   }
 }
