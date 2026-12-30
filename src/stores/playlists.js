@@ -8,12 +8,33 @@ import { Song } from "./songs";
 import { beatSaverSongCache } from "./beatSaver";
 import { getMapById, getMapByHash } from "../controllers/api";
 
+const findMatchingSong = (rawSong, songsFound) => {
+  if (rawSong.key) {
+    const targetKey = String(rawSong.key).toLowerCase();
+    return songsFound.find(
+      (song) => song.id && String(song.id).toLowerCase() === targetKey
+    );
+  }
+  if (rawSong.hash) {
+    const targetHash = String(rawSong.hash).toLowerCase();
+    return songsFound.find(
+      (song) =>
+        (song.hash && String(song.hash).toLowerCase() === targetHash) ||
+        song.beatSaverSongObject?.versions?.some(
+          (v) => v.hash && String(v.hash).toLowerCase() === targetHash
+        )
+    );
+  }
+  return undefined;
+};
+
 export class Playlist {
   _id = null;
   _image = null; // base64
   _title = "";
   _author = "";
   _songs = []; // array of Songs
+  _bplistData = undefined; // extra top-level json properties from imported .bplist
 
   store = undefined;
 
@@ -23,8 +44,15 @@ export class Playlist {
     this._image = savedPlaylist.image;
     this._title = savedPlaylist.title;
     this._author = savedPlaylist.author;
-    this._songs = savedPlaylist.songs.map(
-      (song) => new Song(song.id ? song.id : song.key, null)
+    this._bplistData = savedPlaylist.bplistData;
+    this._songs = (savedPlaylist.songs ?? []).map((song) =>
+      song instanceof Song
+        ? song
+        : new Song(
+            song.id ? song.id : song.key,
+            song.beatSaverSongObject ?? null,
+            song.bplistData
+          )
     );
     this.store = store;
   }
@@ -153,17 +181,22 @@ export class Playlist {
   }
 
   asJson() {
-    return {
+    const json = {
       id: this._id,
       image: this.image,
       title: this.title,
       author: this.author,
       songs: this.songs.map((song) => song.asJson()),
     };
+    if (this._bplistData !== undefined) {
+      json.bplistData = this._bplistData;
+    }
+    return json;
   }
 
   asBplistJson() {
     return {
+      ...this._bplistData,
       image: this.image,
       playlistTitle: this.title,
       playlistAuthor: this.author,
@@ -266,24 +299,47 @@ class PlaylistStore {
   }
 
   addPlaylistFromBplistData = async (data) => {
+    const {
+      image,
+      playlistTitle,
+      playlistAuthor,
+      songs: rawSongs = [],
+      ...extraPlaylistData
+    } = data;
+
     // do preloading here for multiple songs
-    const songKeysToLoad = data.songs
+    const songKeysToLoad = rawSongs
       .filter((song) => song.key)
       .map((s) => s.key);
-    const songHashesToLoad = data.songs
+    const songHashesToLoad = rawSongs
       .filter((song) => song.hash && !song.key)
       .map((s) => s.hash);
     const songsFound = await beatSaverSongCache.retrieveMultipleSongData(
       songKeysToLoad,
       songHashesToLoad
     );
+
+    const matchedSongs = [];
+    for (const rawSong of rawSongs) {
+      const matched = findMatchingSong(rawSong, songsFound);
+      if (matched) {
+        matchedSongs.push(
+          new Song(matched.id, matched.beatSaverSongObject, { ...rawSong })
+        );
+      }
+    }
+
     const playlist = new Playlist(
       {
         id: this.getNewId(),
-        image: data.image,
-        title: data.playlistTitle,
-        author: data.playlistAuthor,
-        songs: songsFound,
+        image,
+        title: playlistTitle,
+        author: playlistAuthor,
+        songs: matchedSongs,
+        bplistData:
+          Object.keys(extraPlaylistData).length > 0
+            ? extraPlaylistData
+            : undefined,
       },
       this
     );
